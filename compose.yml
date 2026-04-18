@@ -1,0 +1,13 @@
+services:
+  cheburbreak:
+    build: ./docker
+    env_file: config.env
+    volumes:
+      - .:/data
+    restart: "no"
+
+# Run manually or via host cron, e.g.:
+#   docker compose run --rm cheburbreak
+#
+# Weekly cron example (host crontab):
+#   0 3 * * 0 docker compose -f /path/to/compose.yml run --rm cheburbreak
