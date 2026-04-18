@@ -11,6 +11,7 @@ ENABLE_IPV6 = os.environ.get("ENABLE_IPV6", "false").lower() in ("true", "1", "y
 OUTPUT_DIR  = Path(os.environ.get("OUTPUT_DIR", "/data"))
 TABLE_NAME  = os.environ.get("TABLE_NAME", "cheburbreak")
 PROVIDER    = os.environ.get("PROVIDER", "dbip")
+FWMARK      = os.environ.get("FWMARK", "0x100")
 
 
 def run_geoipsets(countries: list[str], families: list[str], out: Path) -> None:
@@ -69,6 +70,16 @@ def write_nft(dest: Path, sets: list[tuple[str, str, list[str]]]) -> None:
             sep = "," if i < len(elements) - 1 else ""
             lines.append(f"            {elem}{sep}")
         lines += ["        }", "    }", ""]
+
+    lines += [
+        "    chain mark_geoip {",
+        "        type filter hook prerouting priority mangle; policy accept;",
+    ]
+    for set_name, type_str, _ in sets:
+        addr = "ip" if type_str == "ipv4_addr" else "ip6"
+        lines.append(f"        {addr} daddr @{set_name} meta mark set {FWMARK}")
+    lines += ["    }", ""]
+
     lines.append("}")
     dest.write_text("\n".join(lines) + "\n")
 

@@ -1,8 +1,8 @@
 # CheburBreak
 
-Generates a self-contained [nftables](https://nftables.org) set file containing IP address ranges for one or more countries, suitable for use in policy-based routing or firewall rules.
+Generates a self-contained [nftables](https://nftables.org) file containing IP address ranges for one or more countries and a mangle chain that marks matching packets with a configurable firewall mark. Intended as the geolocation layer for policy-based routing setups.
 
-The container downloads current IP range data from [DB-IP](https://db-ip.com/) (or MaxMind), groups ranges by country and address family, and writes a single ready-to-load `.nft` file. What you do with that file — loading it, referencing its sets in chains, marking packets, routing by fwmark — is entirely up to you.
+The container downloads current IP range data from [DB-IP](https://db-ip.com/) (or MaxMind), groups ranges by country and address family, and writes a single ready-to-load `.nft` file. What you do after — routing by fwmark, VPN bypass, traffic shaping — is entirely up to you.
 
 Built on top of [chr0mag/geoipsets](https://github.com/chr0mag/geoipsets).
 
@@ -11,7 +11,7 @@ Built on top of [chr0mag/geoipsets](https://github.com/chr0mag/geoipsets).
 Running the container produces `cheburbreak.nft` in the repo root:
 
 ```nft
-# cheburbreak - generated 2026-04-18 21:00 UTC
+# cheburbreak - generated 2026-04-19 03:00 UTC
 # countries: RU
 # provider:  dbip
 
@@ -26,10 +26,15 @@ table inet cheburbreak {
             ...
         }
     }
+
+    chain mark_geoip {
+        type filter hook prerouting priority mangle; policy accept;
+        ip daddr @RU_ipv4 meta mark set 0x100
+    }
 }
 ```
 
-The file uses nftables [interval set](https://wiki.nftables.org/wiki-nftables/index.php/Intervals_in_sets) syntax with IP range notation (`start-end`). Load it with:
+The sets use nftables [interval set](https://wiki.nftables.org/wiki-nftables/index.php/Intervals_in_sets) syntax with IP range notation (`start-end`). The `mark_geoip` chain fires at mangle/prerouting and stamps every packet destined for a listed country with the configured fwmark. Load it with:
 
 ```sh
 nft -f cheburbreak.nft
@@ -60,6 +65,7 @@ All options are set via environment variables. The defaults in `config.env` are:
 | `TABLE_NAME` | `cheburbreak` | nftables table name in the output file |
 | `PROVIDER` | `dbip` | Data provider: `dbip` (no account needed) or `maxmind` |
 | `OUTPUT_DIR` | `/data` | Directory inside the container where the file is written |
+| `FWMARK` | `0x100` | Firewall mark set on packets matching the generated sets |
 
 To override without editing `config.env`, create a `config.local.env` file (it is gitignored) and pass it to compose:
 
@@ -136,22 +142,17 @@ WantedBy=timers.target
 systemctl enable --now cheburbreak.timer
 ```
 
-## Using the generated sets
+## Using the generated file
 
-The sets live in the `cheburbreak` table. Reference them from your own nftables chains:
+After loading the file, packets destined for addresses in the configured countries are marked with `FWMARK`. Use that mark in your routing policy:
 
-```nft
-table inet filter {
-    chain forward {
-        type filter hook forward priority 0; policy accept;
-
-        # tag packets destined for Russia
-        ip daddr @cheburbreak_RU_ipv4 meta mark set 0x100
-    }
-}
+```sh
+# route marked packets through a dedicated table (e.g. WAN bypass)
+ip rule add fwmark 0x100 table 100
+ip route add default via <WAN_GW> dev <WAN_IFACE> table 100
 ```
 
-> **Note:** nftables sets are scoped to their table. To use a set from the `cheburbreak` table in another table's chain, you need to either add your chain to the `cheburbreak` table, or duplicate the set reference. The simplest approach is to add a `cheburbreak` chain directly in the generated table.
+On OpenWrt, configure the equivalent rule via the `pbr` package or a hotplug script.
 
 ## Requirements
 
